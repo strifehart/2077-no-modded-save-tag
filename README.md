@@ -14,7 +14,7 @@ An Ultimate ASI Loader plugin for Cyberpunk 2077 (PC) that keeps new saves from 
 Patch 2.5 (the Edgerunners 2 update) added official mod support. With it, the game marks every save made while mods are loaded:
 
 - On PC, the save gets a **gear icon** in the Load Game menu.
-- On console, a modded save **can't earn trophies or achievements**, according to the 2.5 patch notes.
+- On console, a modded save **can't earn trophies or achievements**, according to the 2.5 patch notes. On PC, achievements still unlock on a modded save (tested, see [Status](#status)).
 
 PC players who use mods, then carry a save to console through Cross Progression, bring that tag with them. Flagging saves is not a very punk thing to do, so this plugin stops it.
 
@@ -54,8 +54,10 @@ Result: every new save is written with `isModded = false` **and** `ModdingSystem
 |---|---|---|---|
 | 2.31 | ✅ | 3 | ✅ Saves come out clean, and a re-save on vanilla 2.5 stays clean |
 | 2.5 | ✅ | 6 | ✅ A tagged save re-saved with the plugin comes out clean, and shows clean on PS5 |
+| 2.5.1 | ✅ | 6 | ✅ New saves come out clean (Steam 2.5.1) |
 | PS5 (via Cross Progression) | — | — | ✅ Clean saves show no modded icons and still unlock trophies |
-| Newer than 2.5 | ⚠️ Tries the 2.5 patches and logs a warning | — | ❌ |
+| PC achievements (Steam 2.5) | — | — | ✅ Not blocked: unlock on tagged saves even without the plugin |
+| Newer than 2.5.1 | ⚠️ Tries the 2.5.1 patches and logs a warning | — | ❌ |
 | Anything else | ❌ Nothing is patched | — | — |
 
 **Known limitations**
@@ -63,11 +65,12 @@ Result: every new save is written with `isModded = false` **and** `ModdingSystem
 - **Existing saves stay tagged.** The plugin only affects saves written while it's running. Load an old save and save again to get a clean copy.
 - **Game updates.** A new patch will most likely move the code. The plugin then finds no match, logs why and patches nothing. It won't break the game, but it needs updated patterns to work again.
 - **Console: confirmed on PS5.** A tagged save shows the modded and broken-trophy icons; the same save re-saved with the plugin shows neither. A character played modded on PC (2.31), saved clean with the plugin and transferred via Cross Progression went on to unlock a Phantom Liberty trophy (*Arachnophobia*) on PS5. Xbox hasn't been tested.
+- **PC achievements aren't affected by the tag.** On Steam 2.5 with the plugin disabled, a Steam account with no Cyberpunk achievements loaded a tagged save, played on through tagged saves, and unlocked *The Fool*. On PC the plugin only removes the gear icon and the load warning. It matters most for saves you take to console.
 - **mod.io:** the mod.io patches haven't been tested with mod.io mods actually enabled.
 
 ## Requirements
 
-- Cyberpunk 2077 **2.31** or **2.5** (PC, GOG or Steam)
+- Cyberpunk 2077 **2.31**, **2.5** or **2.5.1** (PC, GOG or Steam)
 - **[Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader)** as `bin\x64\version.dll`. It ships with **Cyber Engine Tweaks**, so if CET is installed you already have it.
   - Without CET, download the **x64** build (`Ultimate-ASI-Loader_x64.zip`), and rename its `dinput8.dll` to `version.dll` in `bin\x64`. The 32-bit build silently does nothing in the 64-bit game. Tested with v10.0.0.
 
@@ -113,10 +116,12 @@ flowchart TD
     E -- "can't read" --> X["ERROR logged<br/>nothing patched"]
     E -- "2.3.1" --> F["Use 2.31 patch set (3 patches)"]
     E -- "2.5.0" --> G["Use 2.5 patch set (6 patches)"]
-    E -- "newer than 2.5" --> H["WARNING logged"] --> G
+    E -- "2.5.1" --> G1["Use 2.5.1 patch set (6 patches)"]
+    E -- "newer than 2.5.1" --> H["WARNING logged"] --> G1
     E -- "anything else" --> X
     F --> I["Find the game's code (.text section)"]
     G --> I
+    G1 --> I
     I --> J["For each patch:<br/>scan for its byte pattern"]
     J --> K{"Exactly one match<br/>and expected original byte?"}
     K -- "no" --> X

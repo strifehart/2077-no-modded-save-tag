@@ -1,4 +1,4 @@
-// NoModdedSaveTag — Ultimate ASI Loader plugin for Cyberpunk 2077 2.31 and 2.5 by strifehart.
+// NoModdedSaveTag — Ultimate ASI Loader plugin for Cyberpunk 2077 2.31, 2.5 and 2.5.1 by strifehart.
 // Awe Chooms. This is a simple ASI utility that aims to patch the base behaviour of the 2.5 update 
 // that flags modded saves as "modded". This doesn't really have an impact on the pc side of things,
 // but if you cross save between platforms it will stop your game on console from being able to unlock 
@@ -11,8 +11,9 @@
 //     ORs with "mod lists non-empty" (and on 2.5 "mod.io mods enabled") before writing it.
 // We force every "mov al, 1" to 0 and turn every OR into AND, so both are always written as 0.
 // The running game version is read from the exe's version resource and selects the patch set:
-//		2.31 -> 2.31 set, 2.5 -> 2.5 set, newer than 2.5 -> 2.5 set with a warning, anything else ->
-//		nothing. A set is applied only if every one of its patterns matches exactly once.
+//		2.31 -> 2.31 set, 2.5 -> 2.5 set, 2.5.1 -> 2.5.1 set, newer than 2.5.1 -> 2.5.1 set with a
+//		warning, anything else -> nothing. A set is applied only if every one of its patterns matches
+//		exactly once.
 // Find me on nexus here : https://www.nexusmods.com/profile/strifehart
 #include <windows.h>
 #include <cstdarg>
@@ -29,7 +30,7 @@ namespace
 // Settings
 // ================================================================================
 
-constexpr const char* kPluginVersion = "1.5";
+constexpr const char* kPluginVersion = "1.6";
 constexpr const wchar_t* kGameExeName = L"Cyberpunk2077.exe"; // the only process we patch
 constexpr size_t kMaxLogRuns = 20;       // launches kept in the log, including the current one
 constexpr long kMaxLogSize = 512 * 1024; // safety net: a log bigger than this is not trimmed but started over
@@ -77,6 +78,18 @@ std::vector<Patch> g_patches25 = {
 	{ "ModdingSystem: mod.io or -> and",   "FF 90 80 01 00 00 08 03 48 8D 4C 24", 6, 0x08, 0x20 },
 };
 
+// 2.5.1: same logic as 2.5, recompiled. The metadata struct now lives in R13 instead of RSI, so
+// its instructions gained a REX prefix (41); the ModdingSystem routine ORs into [rbp+0x48] directly,
+// and the mod.io check moved to vtable slot 0x1B8. Builder exe+0x39BA4B0, routine exe+0x1BBA950.
+std::vector<Patch> g_patches251 = {
+	{ "metadata: mod lists -> mov al,0",   "83 7B 0C 00 77 0A 83 78 0C 00 77 04 32 C0 EB 02 B0 01 48 8B 15 ?? ?? ?? ?? 48 8B CF 41 88 85 AF 03 00 00", 17, 0x01, 0x00 },
+	{ "metadata: system flag or -> and",   "49 8D 9D B0 03 00 00 0F B6 48 48 41 08 8D AF 03 00 00", 12, 0x08, 0x20 },
+	{ "metadata: mod.io or -> and",        "FF D7 41 08 85 AF 03 00 00 48 8B 44 24", 3, 0x08, 0x20 },
+	{ "ModdingSystem: mod lists -> 0",     "83 7B 0C 00 77 0A 83 78 0C 00 77 04 32 C0 EB 02 B0 01 08 45 48 33 FF", 17, 0x01, 0x00 },
+	{ "ModdingSystem: mod lists or -> and", "83 7B 0C 00 77 0A 83 78 0C 00 77 04 32 C0 EB 02 B0 01 08 45 48 33 FF", 18, 0x08, 0x20 },
+	{ "ModdingSystem: mod.io or -> and",   "FF 90 B8 01 00 00 08 45 48 48 8B 44 24", 6, 0x08, 0x20 },
+};
+
 // 2.31: the metadata builder (exe+0xE61CB0) only checks the mod lists, and the ModdingSystem
 // save routine (exe+0x24764D8) ORs the mod lists into its sticky byte. No mod.io in 2.31.
 std::vector<Patch> g_patches231 = {
@@ -89,7 +102,7 @@ std::vector<Patch> g_patches231 = {
 // Game version
 // ================================================================================
 
-// Game version as stored in the exe's fixed product version: 2.31 = 2.3.1, 2.5 = 2.5.0.
+// Game version as stored in the exe's fixed product version: 2.31 = 2.3.1, 2.5 = 2.5.0, 2.5.1 = 2.5.1.
 // The file version (e.g. 3.0.88.46235) is only logged, to help identify exact builds.
 struct GameVersion
 {
@@ -103,6 +116,7 @@ struct GameVersion
 constexpr unsigned VersionKey(WORD major, WORD minor, WORD build) { return (major << 16) | (minor << 8) | build; }
 constexpr unsigned kVersion231 = VersionKey(2, 3, 1);
 constexpr unsigned kVersion25 = VersionKey(2, 5, 0);
+constexpr unsigned kVersion251 = VersionKey(2, 5, 1);
 
 // ================================================================================
 // Logging
@@ -328,10 +342,11 @@ bool ReadGameVersion(HMODULE exe, GameVersion& out)
 
 // Picks the patch set for the detected version; returns nullptr if unsupported.
 //   2.31          -> 2.31 patches
-//   2.5           -> 2.5 patches
-//   newer than 2.5 -> 2.5 patches, with a warning (a future patch may have changed the code;
-//                    if so the pattern checks in Apply() fail safely and nothing is patched)
-//   anything else -> nothing
+//   2.5             -> 2.5 patches
+//   2.5.1           -> 2.5.1 patches
+//   newer than 2.5.1 -> 2.5.1 patches, with a warning (a future patch may have changed the code;
+//                      if so the pattern checks in Apply() fail safely and nothing is patched)
+//   anything else   -> nothing
 std::vector<Patch>* SelectPatchSet(const GameVersion& v, const char** setName)
 {
 	unsigned key = v.Key();
@@ -347,14 +362,20 @@ std::vector<Patch>* SelectPatchSet(const GameVersion& v, const char** setName)
 		Log("detected game version 2.5 -> using 2.5 logic");
 		return &g_patches25;
 	}
-	if (key > kVersion25)
+	if (key == kVersion251)
 	{
-		*setName = "2.5";
-		Log("WARNING: detected game version %u.%u.%u is newer than 2.5 -> trying 2.5 logic", v.major, v.minor, v.build);
-		Log("WARNING: this version is untested; the patches may not match and nothing may be patched");
-		return &g_patches25;
+		*setName = "2.5.1";
+		Log("detected game version 2.5.1 -> using 2.5.1 logic");
+		return &g_patches251;
 	}
-	Log("ERROR: game version %u.%u.%u is not supported (supported: 2.31, 2.5); nothing patched", v.major, v.minor, v.build);
+	if (key > kVersion251)
+	{
+		*setName = "2.5.1";
+		Log("WARNING: detected game version %u.%u.%u is newer than 2.5.1 -> trying 2.5.1 logic", v.major, v.minor, v.build);
+		Log("WARNING: this version is untested; the patches may not match and nothing may be patched");
+		return &g_patches251;
+	}
+	Log("ERROR: game version %u.%u.%u is not supported (supported: 2.31, 2.5, 2.5.1); nothing patched", v.major, v.minor, v.build);
 	return nullptr;
 }
 
